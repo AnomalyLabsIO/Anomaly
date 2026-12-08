@@ -790,7 +790,7 @@ internal static class ProtectedMethodCatalog
                 // Runtime/JIT work never holds the catalog lock: MonoMod can
                 // synchronously notify a worker owning a detour chain lock.
                 IntPtr precode = IsDynamicNativeTarget(method) ? IntPtr.Zero : method.MethodHandle.GetFunctionPointer();
-                IntPtr compiled = method.GetNativeStart();
+                IntPtr compiled = ClrEntryStubPreserver.NativeStart(method);
                 lock (Sync)
                 {
                     AddNativeTarget(precode, method);
