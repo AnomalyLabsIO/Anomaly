@@ -35,21 +35,23 @@ internal sealed class ClrEntryStubPreserver : IDetourNativePlatform
         ((bytes[0] == 0xE9 && bytes[5] == 0x5F) ||
          (bytes[0] == 0xE8 && bytes[5] == 0x5E));
 
-    // MonoMod reads up to 33 bytes at each stub it walks, without checking that
-    // they are mapped. A 16-byte precode in the last slot of a committed page makes
-    // that read fault, and CoreCLR 6 terminates the process on it.
+    // MonoMod reads up to 33 bytes at each address it walks, without checking that
+    // they are mapped. A tiny compiled method or a stub placed in the last bytes of a
+    // mapped region makes that read fault, and CoreCLR 6 terminates the process.
     private const int StubWalkReadLength = 48;
     private const int MaximumStubHops = 8;
 
     // MethodBase.GetNativeStart(), except when MonoMod's walk would read unmapped
-    // memory: the compiled method's jumps are then followed with checked reads.
+    // memory: the end of the jump chain is then returned from checked reads.
     internal static IntPtr NativeStart(MethodBase method)
     {
         if (method is DynamicMethod) return method.GetNativeStart();
-        FollowStubs(method.MethodHandle.GetFunctionPointer(), out bool walkable);
-        if (walkable) return method.GetNativeStart();
-        RuntimeHelpers.PrepareMethod(method.MethodHandle);
-        return FollowStubs(method.MethodHandle.GetFunctionPointer(), out _);
+        // MonoMod compiles a cold method before walking it. Do so first, so that the
+        // check covers the compiled body too.
+        try { RuntimeHelpers.PrepareMethod(method.MethodHandle); }
+        catch (Exception) { /* Left to MonoMod, as before. */ }
+        IntPtr end = FollowStubs(method.MethodHandle.GetFunctionPointer(), out bool walkable);
+        return walkable ? method.GetNativeStart() : end;
     }
 
     // Follows the x64 jumps of a stub chain. walkable is false when MonoMod's
