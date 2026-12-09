@@ -61,6 +61,56 @@ public sealed class ClrEntryStubPreserverTests
         }
     }
 
+    [Fact]
+    public void A_body_at_the_page_end_is_checked_after_the_last_hop_of_the_budget()
+    {
+        IntPtr page = VirtualAlloc(IntPtr.Zero, (UIntPtr)0x2000, 0x2000 /* reserve */, 0x04);
+        try
+        {
+            Assert.NotEqual(IntPtr.Zero, VirtualAlloc(page, (UIntPtr)0x1000, 0x1000 /* commit */, 0x04));
+
+            IntPtr body = page + 0x1000 - 16;
+            Marshal.WriteByte(body, 0xC3);
+            for (int i = 0; i < 8; i++)
+            {
+                IntPtr stub = page + 0x100 + i * 0x40;
+                IntPtr next = i == 7 ? body : stub + 0x40;
+                Marshal.WriteByte(stub, 0xE9);
+                Marshal.WriteInt32(stub + 1, (int)(next.ToInt64() - stub.ToInt64() - 5));
+            }
+
+            Assert.Equal(body, ClrEntryStubPreserver.FollowStubs(page + 0x100, out bool walkable));
+            Assert.False(walkable);
+        }
+        finally
+        {
+            VirtualFree(page, UIntPtr.Zero, 0x8000 /* release */);
+        }
+    }
+
+    [Fact]
+    public void A_chain_longer_than_the_hop_budget_is_not_walkable()
+    {
+        IntPtr page = VirtualAlloc(IntPtr.Zero, (UIntPtr)0x1000, 0x3000 /* reserve and commit */, 0x04);
+        try
+        {
+            Assert.NotEqual(IntPtr.Zero, page);
+            for (int i = 0; i < 12; i++)
+            {
+                IntPtr stub = page + i * 0x40;
+                Marshal.WriteByte(stub, 0xE9);
+                Marshal.WriteInt32(stub + 1, 0x40 - 5);
+            }
+
+            ClrEntryStubPreserver.FollowStubs(page, out bool walkable);
+            Assert.False(walkable);
+        }
+        finally
+        {
+            VirtualFree(page, UIntPtr.Zero, 0x8000 /* release */);
+        }
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr VirtualAlloc(IntPtr address, UIntPtr size, uint type, uint protect);
 

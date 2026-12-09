@@ -45,7 +45,7 @@ internal sealed class ClrEntryStubPreserver : IDetourNativePlatform
     // memory: the end of the jump chain is then returned from checked reads.
     internal static IntPtr NativeStart(MethodBase method)
     {
-        if (method is DynamicMethod) return method.GetNativeStart();
+        if (ProtectedMethodCatalog.IsDynamicNativeTarget(method)) return method.GetNativeStart();
         // MonoMod compiles a cold method before walking it. Do so first, so that the
         // check covers the compiled body too.
         try { RuntimeHelpers.PrepareMethod(method.MethodHandle); }
@@ -59,13 +59,15 @@ internal sealed class ClrEntryStubPreserver : IDetourNativePlatform
     internal static IntPtr FollowStubs(IntPtr address, out bool walkable)
     {
         walkable = true;
-        for (int hop = 0; hop < MaximumStubHops; hop++)
+        for (int hop = 0; hop <= MaximumStubHops; hop++)
         {
             walkable &= Read(address, StubWalkReadLength) != null;
             byte[]? entry = Read(address, 5);
-            if (entry == null || entry[0] != 0xE9) break;
+            if (entry == null || entry[0] != 0xE9) return address;
+            if (hop == MaximumStubHops) break;
             address = new IntPtr(checked(address.ToInt64() + 5L + BitConverter.ToInt32(entry, 1)));
         }
+        walkable = false;
         return address;
     }
 
