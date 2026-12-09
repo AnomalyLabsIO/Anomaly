@@ -803,7 +803,7 @@ internal static partial class RuntimeGuard
             ProtectedMethodCatalog.RegisterInfrastructureTarget(replacement);
             try
             {
-                IntPtr address = replacement.GetNativeStart();
+                IntPtr address = ClrEntryStubPreserver.NativeStart(replacement);
                 if (address == IntPtr.Zero) throw new InvalidOperationException(BootstrapLocalization.Get(TrKeys.Bootstrap_BackendAddressMissing));
                 ProtectedMethodCatalog.RegisterCompiledNativeTarget(replacement, address);
             }

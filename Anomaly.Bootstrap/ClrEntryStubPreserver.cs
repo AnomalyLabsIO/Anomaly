@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using MonoMod.RuntimeDetour;
@@ -33,6 +35,42 @@ internal sealed class ClrEntryStubPreserver : IDetourNativePlatform
         ((bytes[0] == 0xE9 && bytes[5] == 0x5F) ||
          (bytes[0] == 0xE8 && bytes[5] == 0x5E));
 
+    // MonoMod reads up to 33 bytes at each address it walks, without checking that
+    // they are mapped. A tiny compiled method or a stub placed in the last bytes of a
+    // mapped region makes that read fault, and CoreCLR 6 terminates the process.
+    private const int StubWalkReadLength = 48;
+    private const int MaximumStubHops = 8;
+
+    // MethodBase.GetNativeStart(), except when MonoMod's walk would read unmapped
+    // memory: the end of the jump chain is then returned from checked reads.
+    internal static IntPtr NativeStart(MethodBase method)
+    {
+        if (ProtectedMethodCatalog.IsDynamicNativeTarget(method)) return method.GetNativeStart();
+        // MonoMod compiles a cold method before walking it. Do so first, so that the
+        // check covers the compiled body too.
+        try { RuntimeHelpers.PrepareMethod(method.MethodHandle); }
+        catch (Exception) { /* Left to MonoMod, as before. */ }
+        IntPtr end = FollowStubs(method.MethodHandle.GetFunctionPointer(), out bool walkable);
+        return walkable ? method.GetNativeStart() : end;
+    }
+
+    // Follows the x64 jumps of a stub chain. walkable is false when MonoMod's
+    // fixed-length read would leave mapped memory at one of the stubs.
+    internal static IntPtr FollowStubs(IntPtr address, out bool walkable)
+    {
+        walkable = true;
+        for (int hop = 0; hop <= MaximumStubHops; hop++)
+        {
+            walkable &= Read(address, StubWalkReadLength) != null;
+            byte[]? entry = Read(address, 5);
+            if (entry == null || entry[0] != 0xE9) return address;
+            if (hop == MaximumStubHops) break;
+            address = new IntPtr(checked(address.ToInt64() + 5L + BitConverter.ToInt32(entry, 1)));
+        }
+        walkable = false;
+        return address;
+    }
+
     // The supported CoreCLR 6 x64 ordinary IL MethodDesc has an eight-byte base,
     // an optional non-vtable slot, then its native code slot. Other classifications
     // or MethodImpl layouts must not be guessed from arbitrary native memory.
@@ -66,7 +104,7 @@ internal sealed class ClrEntryStubPreserver : IDetourNativePlatform
         // follows CLR precodes and can return another CLR-owned precode in the
         // same method's entry chain. Resolve from the independently pinned method,
         // never by following an arbitrary caller-supplied source jump.
-        IntPtr resolved = pin.Method == null || canonical == source ? canonical : runtime.GetNativeStart(pin.Method);
+        IntPtr resolved = pin.Method == null || canonical == source ? canonical : NativeStart(pin.Method);
         if (pin.Method == null || (canonical != source && resolved != source))
             throw new NotSupportedException(BootstrapLocalization.Get(TrKeys.Bootstrap_ClrEntrypointMismatch) +
                 $"source=0x{source.ToInt64():X} descriptor=0x{methodDesc:X} canonical=0x{canonical.ToInt64():X} resolved=0x{resolved.ToInt64():X} " +
