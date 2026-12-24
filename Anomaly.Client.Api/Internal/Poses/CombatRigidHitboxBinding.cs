@@ -51,7 +51,7 @@ internal sealed class CombatRigidHitboxBinding
                     if (bones[i] != hips) continue;
                     // Borrow the mesh's native view to avoid the broken Mesh.bindposes marshaller in Il2CppInterop 1.6.
                     var bindposes = mesh.GetBindposes();
-                    if (bindposes == null || !bindposes.IsCreated || bindposes.Length != bones.Length) break;
+                    if (bindposes is null || !bindposes.IsCreated || bindposes.Length != bones.Length) break;
                     Matrix4x4 bind = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix * bindposes[i].inverse;
                     Vector3 position = bind.GetColumn(3);
                     Quaternion rotation = bind.rotation;
