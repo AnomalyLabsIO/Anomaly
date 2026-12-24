@@ -23,22 +23,35 @@ internal sealed class CombatRigidHitboxBinding
     {
         if (!PoseRigidAnchorCatalog.TryGetHips(binding.Rig.Id, out var authored)) return Array.Empty<CombatRigidHitboxBinding>();
         Transform root = binding.Model.transform;
+        var targets = new List<Transform>();
+        foreach (var hitbox in binding.Model.Hitboxes)
+        {
+            if (hitbox == null || hitbox.transform == null) throw new InvalidOperationException("Missing primary hitbox.");
+            Transform target = hitbox.transform;
+            if (target.parent == root && target.name == "Hitbox") targets.Add(target);
+        }
+        if (targets.Count == 0) return Array.Empty<CombatRigidHitboxBinding>();
+
         Transform hips = binding.NativeBones.First(bone => bone.Id == 0).Transform;
         Vector3 neutralPosition = new(authored.X, authored.Y, authored.Z);
         Quaternion neutralRotation = new Quaternion(authored.Qx, authored.Qy, authored.Qz, authored.Qw).normalized;
         // A renderer attached beneath the pelvis would itself move with animation and is not a stable bind-space reference.
         foreach (var renderer in binding.Model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (renderer == null || renderer.transform.IsChildOf(hips) || renderer.sharedMesh == null) continue;
+            if (renderer == null || renderer.transform.IsChildOf(hips)) continue;
             try
             {
+                var mesh = renderer.sharedMesh;
+                if (mesh == null) continue;
                 var bones = renderer.bones;
-                var bindposes = renderer.sharedMesh.bindposes;
-                if (bones == null || bindposes == null || bones.Length != bindposes.Length) continue;
+                if (bones == null) continue;
                 bool found = false;
                 for (int i = 0; i < bones.Length; i++)
                 {
                     if (bones[i] != hips) continue;
+                    // Borrow the mesh's native view to avoid the broken Mesh.bindposes marshaller in Il2CppInterop 1.6.
+                    var bindposes = mesh.GetBindposes();
+                    if (bindposes == null || !bindposes.IsCreated || bindposes.Length != bones.Length) break;
                     Matrix4x4 bind = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix * bindposes[i].inverse;
                     Vector3 position = bind.GetColumn(3);
                     Quaternion rotation = bind.rotation;
@@ -49,16 +62,14 @@ internal sealed class CombatRigidHitboxBinding
             }
             catch { /* Exact stock catalog fallback remains available for unreadable mesh data. */ }
         }
-        var result = new List<CombatRigidHitboxBinding>();
-        foreach (var hitbox in binding.Model.Hitboxes)
+        var result = new CombatRigidHitboxBinding[targets.Count];
+        for (int i = 0; i < targets.Count; i++)
         {
-            if (hitbox == null || hitbox.transform == null) throw new InvalidOperationException("Missing primary hitbox.");
-            Transform target = hitbox.transform;
-            if (target.parent != root || target.name != "Hitbox") continue;
-            result.Add(new CombatRigidHitboxBinding(target, root.InverseTransformPoint(target.position),
-                Quaternion.Inverse(root.rotation) * target.rotation, neutralPosition, neutralRotation));
+            Transform target = targets[i];
+            result[i] = new CombatRigidHitboxBinding(target, root.InverseTransformPoint(target.position),
+                Quaternion.Inverse(root.rotation) * target.rotation, neutralPosition, neutralRotation);
         }
-        return result.ToArray();
+        return result;
     }
 
     internal void Apply(Transform root, PoseBone hips, Vector3 initialHipsPosition, Quaternion initialHipsRotation,
